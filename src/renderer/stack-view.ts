@@ -106,7 +106,7 @@ export function stackRender(container: HTMLElement, ready: Ready, worktree: Work
 			badges.append(el("span", { class: "badge badge-warn", text: "pending", title: "An edit waits for confirmation" }));
 		}
 		if (commit.published) {
-			badges.append(el("span", { class: "badge", text: "pushed", title: "Already on a remote; editing it means force-pushing later" }));
+			badges.append(el("span", { class: "badge", text: "pushed", title: "Already on a remote branch you push to or track; editing it means force-pushing later" }));
 		}
 		if (commit.signed) {
 			badges.append(el("span", { class: "badge", text: "signed", title: "Rewriting it drops the signature unless commit signing is configured" }));

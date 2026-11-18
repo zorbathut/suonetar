@@ -11,6 +11,7 @@ export type StackCommit = {
 	readonly message: Buffer;
 	readonly encoding: string | undefined;
 	readonly signed: boolean;
+	// On a remote branch you work with (see `publishedTips`), so rewriting it means force-pushing.
 	readonly published: boolean;
 };
 
@@ -26,6 +27,8 @@ export type Stack = {
 	readonly frozenBelow: Oid | undefined;
 	// Other local branches containing stack commits: they are not rewritten, so they keep the old versions.
 	readonly leftBehind: readonly string[];
+	// The commits of the remote branches that make a commit published, as the read found them.
+	readonly publishedTips: readonly Oid[];
 	// Changes whenever the branch or its base moves; lets a UI detect that the OIDs it holds are stale.
 	readonly generation: string;
 };
@@ -82,26 +85,33 @@ const BASE_REMOTES = ["origin", "upstream"];
 // A ref that may be the base, with the object the listing found it naming (undefined when absent).
 type Candidate = { readonly ref: string; readonly oid: Oid | undefined };
 
-// One ref as `for-each-ref` lists it: the object it names, where `git push` sends it (branches only; empty when nowhere), and its target if symbolic.
-type RefListed = { readonly oid: Oid; readonly push: string; readonly symref: string };
+// One ref as `for-each-ref` lists it: the object it names, where `git push` sends it and the branch it tracks (branches only; empty when none), and its target if symbolic.
+type RefListed = { readonly oid: Oid; readonly push: string; readonly upstream: string; readonly symref: string };
 
 // HEAD and every local and remote branch, in one process: base detection looks up what it needs here instead of running git once per ref. Nothing in the format reads the refs' objects (their type, or `*` peeling), which would cost time on a repository with many refs and fail the whole listing over one ref to a missing object; the few candidates are typed through the open `cat-file` instead.
 async function refsList(repo: Repo): Promise<{ readonly head: RefListed | undefined; readonly refs: ReadonlyMap<string, RefListed> }> {
-	const listed = await gitText(repo, ["for-each-ref", "--include-root-refs", "--format=%(refname)%00%(objectname)%00%(push)%00%(symref)", "HEAD", "refs/heads", "refs/remotes"]);
+	const listed = await gitText(repo, [
+		"for-each-ref",
+		"--include-root-refs",
+		"--format=%(refname)%00%(objectname)%00%(push)%00%(upstream)%00%(symref)",
+		"HEAD",
+		"refs/heads",
+		"refs/remotes",
+	]);
 	const refs = new Map<string, RefListed>();
 	let head: RefListed | undefined;
 	for (const row of listed.split("\n")) {
 		if (row === "") {
 			continue;
 		}
-		const [name, oid, push, symref, ...rest] = row.split("\0");
-		if (name === undefined || oid === undefined || push === undefined || symref === undefined || rest.length > 0) {
+		const [name, oid, push, upstream, symref, ...rest] = row.split("\0");
+		if (name === undefined || oid === undefined || push === undefined || upstream === undefined || symref === undefined || rest.length > 0) {
 			throw new Error(`git for-each-ref listed a row it was not asked for: ${JSON.stringify(row)}`);
 		}
 		if (name === "HEAD") {
-			head = { oid, push, symref };
+			head = { oid, push, upstream, symref };
 		} else {
-			refs.set(name, { oid, push, symref });
+			refs.set(name, { oid, push, upstream, symref });
 		}
 	}
 	return { head, refs };
@@ -168,6 +178,23 @@ function branchCopies(refs: ReadonlyMap<string, RefListed>, branch: string): Can
 	const name = branch.replace(/^refs\/heads\//, "");
 	const pushes = push.startsWith("refs/remotes/") ? [push] : [];
 	return [...new Set([...pushes, ...BASE_REMOTES.map((remote) => `refs/remotes/${remote}/${name}`)])].map((ref) => ({ ref, oid: refs.get(ref)?.oid }));
+}
+
+// The remote branches you work with: each local branch's copies and the remote branch it tracks, the hosting remotes' default branch, and any remote branch naming a commit of the branch itself (one commit of a stack pushed on its own, as stacked-PR tools do). A commit on one of these is published; one only below a remote branch's own new commits (a CI or test snapshot a script pushes on top of the work, say) is not. Peeled to commits, dropping refs that name no commit, so one bad ref cannot fail the read.
+async function publishedTips(cat: CatFile, refs: ReadonlyMap<string, RefListed>, history: ReadonlySet<Oid>): Promise<Oid[]> {
+	const remote = (ref: string) => ref.startsWith("refs/remotes/");
+	const candidates = [...refs].flatMap(([ref, listed]) =>
+		ref.startsWith("refs/heads/") ? [...branchCopies(refs, ref), { ref: listed.upstream, oid: refs.get(listed.upstream)?.oid }] : [],
+	);
+	candidates.push(...baseCandidates(refs, "", undefined));
+	const oids = new Set(candidates.flatMap((c) => (remote(c.ref) && c.oid !== undefined ? [c.oid] : [])));
+	for (const [ref, listed] of refs) {
+		if (remote(ref) && history.has(listed.oid)) {
+			oids.add(listed.oid);
+		}
+	}
+	const peeled = await Promise.all([...oids].map((oid) => commitPeeled(cat, oid)));
+	return [...new Set(peeled.filter((oid) => oid !== undefined))];
 }
 
 // The base whose merge-base with the tip is newest, competing the branch's own copies on the server, while it has commits they lack, against the default branch's; on a tie the copy wins. So a branch with unpushed work stacks just that work, and a fully pushed one shows everything since it left the default branch. After `git fetch && git rebase origin/main` with a stale local main or a stale copy, origin/main is the right base; on the default branch itself, its remote copy is, so the stack is the unpushed commits.
@@ -260,7 +287,9 @@ export async function stackRead(repo: Repo, cat: CatFile, base: string | undefin
 	});
 	const oids = rows.slice(start).map((row) => row.split(" ")[0] as string);
 
-	const unpublished = new Set((await gitText(repo, ["rev-list", tipOid, "--not", found.mergeBase, "--remotes"])).split("\n"));
+	const published = await publishedTips(cat, refs, new Set(rows.map((row) => row.split(" ")[0] as string)));
+	// On stdin, since a repository with many branches has more tips than a command line holds.
+	const unpublished = new Set((await gitText(repo, ["rev-list", "--stdin", tipOid], { input: [found.mergeBase, ...published].map((oid) => `^${oid}\n`).join("") })).split("\n"));
 	const commits: StackCommit[] = [];
 	for (const oid of oids) {
 		const info = await commitRead(cat, oid);
@@ -284,7 +313,7 @@ export async function stackRead(repo: Repo, cat: CatFile, base: string | undefin
 	// Other local branches can only be left behind if there are any.
 	const others = [...refs.keys()].some((ref) => ref.startsWith("refs/heads/") && ref !== branch);
 	const leftBehind = commits[0] === undefined || !others ? [] : await branchesContaining(repo, commits[0].oid, branch);
-	return { branch, tipOid, baseRef: found.ref, baseOid, commits, frozenBelow, leftBehind, generation: `${tipOid}:${baseOid}` };
+	return { branch, tipOid, baseRef: found.ref, baseOid, commits, frozenBelow, leftBehind, publishedTips: published, generation: `${tipOid}:${baseOid}` };
 }
 
 async function branchesContaining(repo: Repo, oid: Oid, except: string): Promise<string[]> {

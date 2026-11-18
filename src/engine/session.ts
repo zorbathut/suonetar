@@ -328,7 +328,7 @@ export class Session {
 		});
 	}
 
-	// Cheap enough to poll: changes when HEAD switches or moves, the draft store changes, the configured base changes, or any branch moves (a push or fetch changes the base and what is pushed). Two processes, since the renderer polls it every second: one listing of HEAD, every branch and the store ref, and the base setting.
+	// Cheap enough to poll: changes when HEAD switches or moves, the draft store changes, the configured base changes, or any branch moves (a push or fetch changes the base and what is pushed). A change to what a branch tracks or pushes to alone (`git branch -u`) is not seen until something moves. Two processes, since the renderer polls it every second: one listing of HEAD, every branch and the store ref, and the base setting.
 	generation(): Promise<string> {
 		return this.#op(async () => {
 			const refs = await gitOk(this.repo, ["for-each-ref", "--include-root-refs", "--format=%(refname) %(objectname) %(symref)", "HEAD", "refs/heads", "refs/remotes", STORE_REF]);

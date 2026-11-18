@@ -389,13 +389,109 @@ describe("stackRead", () => {
 		expect(stack.commits.map((c) => c.oid)).toEqual([c1]);
 	});
 
-	test("marks commits reachable from any remote as published", async () => {
-		fx.git("switch", "-q", "-c", "feature");
-		const c1 = fx.commit("pushed", { "a.txt": "1\n" });
-		fx.git("update-ref", "refs/remotes/fork/feature", c1);
-		fx.commit("local", { "a.txt": "2\n" });
-		const stack = await stackRead(fx.repo, cat, undefined);
-		expect(stack.commits.map((c) => c.published)).toEqual([true, false]);
+	describe("published", () => {
+		const published = async (base?: string) => (await stackRead(fx.repo, cat, base)).commits.map((c) => c.published);
+
+		test("is set by where git push sends the branch, not by another branch on that remote built on it", async () => {
+			fx.git("remote", "add", "fork", "/nonexistent");
+			fx.git("config", "push.default", "current");
+			fx.git("config", "remote.pushDefault", "fork");
+			fx.git("switch", "-q", "-c", "feature");
+			const c1 = fx.commit("pushed", { "a.txt": "1\n" });
+			fx.git("update-ref", "refs/remotes/fork/feature", c1);
+			const c2 = fx.commit("local", { "a.txt": "2\n" });
+			fx.git("update-ref", "refs/remotes/fork/other", fx.git("commit-tree", "-p", c2, "-m", "snapshot", fx.git("rev-parse", "HEAD^{tree}")));
+			expect(await published("main")).toEqual([true, false]);
+		});
+
+		test("ignores scratch branches on the remote that are built on the stack's commits", async () => {
+			fx.git("remote", "add", "origin", "/nonexistent");
+			fx.git("update-ref", "refs/remotes/origin/main", fx.git("rev-parse", "main"));
+			fx.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+			const c1 = fx.commit("one", { "a.txt": "1\n" });
+			fx.commit("two", { "a.txt": "2\n" });
+			const tree = fx.git("rev-parse", "HEAD^{tree}");
+			fx.git("update-ref", "refs/remotes/origin/scratch/tip", fx.git("commit-tree", "-p", "HEAD", "-m", "snapshot", tree));
+			fx.git("update-ref", "refs/remotes/origin/scratch/middle", fx.git("commit-tree", "-p", c1, "-m", "snapshot", tree));
+			const stack = await stackRead(fx.repo, cat, undefined);
+			expect(stack.baseRef).toBe("refs/remotes/origin/main");
+			expect(stack.commits.map((c) => c.published)).toEqual([false, false]);
+		});
+
+		test("is set by the branch's upstream under another name", async () => {
+			fx.git("remote", "add", "origin", "/nonexistent");
+			fx.git("switch", "-q", "-c", "feature");
+			const c1 = fx.commit("pushed", { "a.txt": "1\n" });
+			fx.git("update-ref", "refs/remotes/origin/pr/foo", c1);
+			fx.git("config", "branch.feature.remote", "origin");
+			fx.git("config", "branch.feature.merge", "refs/heads/pr/foo");
+			fx.commit("local", { "a.txt": "2\n" });
+			expect(await published("main")).toEqual([true, false]);
+		});
+
+		test("is set by the remote branch the branch was cut from and tracks", async () => {
+			fx.git("remote", "add", "origin", "/nonexistent");
+			fx.git("update-ref", "refs/remotes/origin/main", fx.git("rev-parse", "main"));
+			fx.git("switch", "-q", "--detach", "main");
+			fx.commit("dev work", { "d.txt": "d\n" });
+			fx.git("update-ref", "refs/remotes/origin/dev", "HEAD");
+			fx.git("switch", "-q", "-c", "cut", "--track", "origin/dev");
+			fx.commit("c1", { "a.txt": "c1\n" });
+			expect(await published()).toEqual([true, false]);
+		});
+
+		test("is set by another local branch's copy", async () => {
+			fx.git("remote", "add", "origin", "/nonexistent");
+			fx.git("switch", "-q", "-c", "a");
+			fx.commit("a work", { "a.txt": "a1\n" });
+			fx.git("update-ref", "refs/remotes/origin/a", "HEAD");
+			fx.git("switch", "-q", "-c", "b");
+			fx.commit("b work", { "b.txt": "b1\n" });
+			expect(await published("main")).toEqual([true, false]);
+		});
+
+		test("is set by origin's main, with no remote HEAD naming it, under an older base", async () => {
+			fx.git("remote", "add", "origin", "/nonexistent");
+			const old = fx.git("rev-parse", "HEAD");
+			fx.commit("mainline", { "m.txt": "m\n" });
+			fx.git("update-ref", "refs/remotes/origin/main", "HEAD");
+			fx.git("switch", "-q", "-c", "feature");
+			fx.commit("mine", { "a.txt": "mine\n" });
+			expect(await published(old)).toEqual([true, false]);
+		});
+
+		test("is set by a remote branch naming one of the branch's commits, as stacked-PR tools push them", async () => {
+			fx.git("remote", "add", "origin", "/nonexistent");
+			fx.git("switch", "-q", "-c", "feature");
+			const c1 = fx.commit("one", { "a.txt": "1\n" });
+			fx.git("update-ref", "refs/remotes/origin/spr/one", c1);
+			fx.commit("two", { "a.txt": "2\n" });
+			fx.commit("three", { "a.txt": "3\n" });
+			expect(await published("main")).toEqual([true, false, false]);
+		});
+
+		test("is not set by a local branch the branch tracks", async () => {
+			fx.git("switch", "-q", "-c", "parent");
+			fx.commit("parent work", { "p.txt": "p\n" });
+			fx.git("switch", "-q", "-c", "child", "--track", "parent");
+			fx.commit("c1", { "a.txt": "c1\n" });
+			expect(await published("main")).toEqual([false, false]);
+		});
+
+		test("a tracked remote branch naming a tag or a missing object does not stop the read", async () => {
+			fx.git("remote", "add", "origin", "/nonexistent");
+			fx.git("switch", "-q", "-c", "feature");
+			const c1 = fx.commit("pushed", { "a.txt": "1\n" });
+			fx.git("tag", "-a", "-m", "tag", "t", c1);
+			fx.git("update-ref", "refs/remotes/origin/feature", fx.git("rev-parse", "refs/tags/t"));
+			mkdirSync(join(fx.dir, ".git", "refs", "remotes", "origin", "gone"), { recursive: true });
+			writeFileSync(join(fx.dir, ".git", "refs", "remotes", "origin", "gone", "x"), `${"2".repeat(40)}\n`);
+			fx.git("branch", "-q", "gone/x", "main");
+			fx.git("config", "branch.gone/x.remote", "origin");
+			fx.git("config", "branch.gone/x.merge", "refs/heads/gone/x");
+			fx.commit("local", { "a.txt": "2\n" });
+			expect(await published("main")).toEqual([true, false]);
+		});
 	});
 
 	test("reports other branches that contain stack commits as left behind", async () => {

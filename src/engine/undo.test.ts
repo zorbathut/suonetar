@@ -109,6 +109,15 @@ describe("undo", () => {
 		expect(state.undo).toMatchObject({ kind: "exact", commits: 2, pushed: 2 });
 	});
 
+	test("counts only commits on a remote branch something tracks, not on a scratch branch built on them", async () => {
+		await draftFile(session, c2, "b.txt", Buffer.from("pushed edit\n"));
+		const appliedTip = await applied();
+		fx.git("update-ref", "refs/remotes/origin/scratch", fx.git("commit-tree", "-p", appliedTip, "-m", "snapshot", tree(appliedTip)));
+		expect(await undoInfo()).toMatchObject({ kind: "exact", commits: 2, pushed: 0 });
+		fx.git("update-ref", "refs/remotes/origin/feature", `${appliedTip}~1`);
+		expect(await undoInfo()).toMatchObject({ kind: "exact", commits: 2, pushed: 1 });
+	});
+
 	test("skips a move that was rolled back", async () => {
 		await draftFile(session, c1, "a.txt", Buffer.from(edited));
 		const appliedTip = await applied();

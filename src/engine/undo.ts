@@ -37,7 +37,7 @@ export type UndoVerb = "undo" | "redo";
 type UndoMove = { readonly verb: UndoVerb; readonly old: Oid; readonly new: Oid; readonly commits: number };
 
 export type UndoInfo =
-	// Nothing moved the branch since: undo moves it back to exactly the commits it had. `pushed` counts the commits that drops which are already on a remote.
+	// Nothing moved the branch since: undo moves it back to exactly the commits it had. `pushed` counts the commits that drops which are already published (see `StackCommit.published`).
 	| ({ readonly kind: "exact"; readonly pushed: number } & UndoMove)
 	// Commits were made since: undo writes drafts that restore the replaced commits' changes, for review and Apply.
 	| ({ readonly kind: "edits" } & UndoMove)
@@ -150,7 +150,9 @@ export async function undoAssess(
 	}
 	const move: UndoMove = { verb: target.verb, old: target.old, new: target.new, commits: target.commits };
 	if (stack.tipOid === target.new) {
-		const unpushed = Number(await gitText(repo, ["rev-list", "--count", `${pairing.base}..${target.new}`, "--not", "--remotes"]));
+		const unpushed = Number(
+			await gitText(repo, ["rev-list", "--stdin", "--count", `${pairing.base}..${target.new}`], { input: stack.publishedTips.map((oid) => `^${oid}\n`).join("") }),
+		);
 		return { info: { kind: "exact", ...move, pushed: move.commits - unpushed }, pairing };
 	}
 	const ancestor = await repo.run(["merge-base", "--is-ancestor", target.old, stack.tipOid], { cwd: repo.worktree });
