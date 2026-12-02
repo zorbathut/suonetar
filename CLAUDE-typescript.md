@@ -2,6 +2,8 @@
 
 TypeScript-specific guidance for Claude Code. Unlike the other language files this was rendered directly from CLAUDE-general.md rather than compiled from per-project files, since no TypeScript project preceded it; revise it as projects accumulate opinions. Use alongside CLAUDE-general.md.
 
+It also applies to plain JavaScript: the naming, error-handling, async, style and composition rules hold as written, and the type-system sections (`strict`, casts, unions) don't apply.
+
 ## Naming Conventions
 
 - Standard TypeScript conventions — camelCase for functions, variables, and properties; PascalCase for types, classes, and enums; SCREAMING_SNAKE_CASE only for true module-level constants. No `I` prefix on interfaces — that is a C# convention; in TypeScript a type is a type.
@@ -57,4 +59,4 @@ Per CLAUDE-general.md, silent error handling is banned. In TypeScript terms:
 
 ## Testing
 
-Vitest conventions apply on top of the general testing rules: a test file sits beside the module it tests (`stack.ts`, `stack.test.ts`); keep shared fakes and fixtures in a common support directory and extend those instead of hand-rolling per-file copies; mark slow real-tool integration tests (real git, real subprocesses) so the default suite stays fast, and include them in the full run before committing.
+Vitest conventions apply on top of the general testing rules: a test file sits beside the module it tests (`stack.ts`, `stack.test.ts`); keep shared fakes and fixtures in a common support directory and extend those instead of hand-rolling per-file copies; mark slow real-tool integration tests (real git, real subprocesses) so the default suite stays fast, and include them in the full run before committing. The listing to diff when checking what runs is `vitest list | sort`.
