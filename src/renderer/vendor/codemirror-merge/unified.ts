@@ -11,6 +11,8 @@ import {baseTheme} from "./theme"
 // Suonetar: deleted lines in groups laid out only near the viewport, and deletion height estimates.
 import {DELETED_GROUP_LINES, deletedGroupHeightsKeep, deletedGroupLazy, deletedLineLengths, deletionEstimate, deletionLayout,
         deletionMetrics, type DeletionMetrics} from "./deletion-layout"
+// Suonetar: which text of a deletion gets a changed-text mark.
+import {chunkMarks} from "./chunk-marks"
 
 interface UnifiedMergeConfig {
   /// The other document to compare the editor content with.
@@ -177,7 +179,9 @@ function deletionWidget(state: EditorState, chunk: Chunk, hideContent: boolean) 
     let group: HTMLElement | null = null, groupLines = 0, groupsFull = 0
     deletedGroupHeightsKeep(dom)
     let line: HTMLElement = makeLine(0)
-    let changes = chunk.changes, changeI = 0, inside = false
+    // Suonetar: the marks chunkMarks keeps, relative to `text`, rather than every change, so that a line deleted whole gets none.
+    let changes = highlightChanges ? chunkMarks(chunk, view.state.field(originalDoc), "a", chunk.fromA, chunk.toA)
+      .map(m => ({fromA: m.from - chunk.fromA, toA: m.to - chunk.fromA})) : [], changeI = 0, inside = false
     // Suonetar: `start` is where the line starts in `text`, for deletedLineAttributes.
     function makeLine(start: number) {
       if (group == null || groupLines == DELETED_GROUP_LINES) {

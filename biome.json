@@ -1,7 +1,10 @@
 {
 	"$schema": "https://biomejs.dev/schemas/2.5.15/schema.json",
 	"vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
-	"files": { "ignoreUnknown": false, "includes": ["**", "!src/renderer/vendor/**/*.ts", "src/renderer/vendor/codemirror-merge/deletion-layout*.ts"] },
+	"files": {
+		"ignoreUnknown": false,
+		"includes": ["**", "!src/renderer/vendor/**/*.ts", "src/renderer/vendor/codemirror-merge/deletion-layout*.ts", "src/renderer/vendor/codemirror-merge/chunk-marks*.ts"]
+	},
 	"formatter": { "enabled": true, "indentStyle": "tab", "lineWidth": 180 },
 	"linter": {
 		"enabled": true,

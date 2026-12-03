@@ -162,7 +162,7 @@ async function groups(): Promise<unknown> {
 	);
 	const deletedLines = [...editor.contentDOM.querySelectorAll<HTMLElement>(".cm-deletedLine")];
 	const hangsWrong = deletedLines.filter((line) => line.getAttribute("style") !== wrapIndentAttributes(line.textContent, editor.state).style).length;
-	// Spans from the syntax highlighter, not only the changed-text marks every deleted line gets.
+	// Spans from the syntax highlighter, not the changed-text marks.
 	const highlighted = [...editor.contentDOM.querySelectorAll(".cm-deletedLine span")].filter((span) => [...span.classList].some((c) => c !== "cm-deletedText")).length;
 	return { chunks: groupsOf, deletedLines: deletedLines.length, hangsWrong, highlighted };
 }
@@ -240,6 +240,21 @@ async function metricsChange(): Promise<unknown> {
 	return { drawn: chunk !== null, leftDom: chunk !== null && !chunk.isConnected, before, after: editor.contentHeight };
 }
 
+// Which lines of a chunk get changed-text marks, on each side: one line edited in part, and lines deleted or added whole.
+async function marks(): Promise<unknown> {
+	const { view } = pageDoc();
+	const original = ["keep 0", "the value is computed here", "entirely gone", "keep 1"].join("\n");
+	const doc = ["keep 0", "the value is derived here", "brand new line", "another new one", "keep 1"].join("\n");
+	const editor = editorSection(view, "marks.md", original, doc);
+	await settle();
+	const marked = (lines: readonly HTMLElement[], cls: string): Record<string, boolean> =>
+		Object.fromEntries(lines.map((line) => [line.textContent, line.querySelector(`.${cls}`) !== null]));
+	return {
+		deleted: marked([...editor.contentDOM.querySelectorAll<HTMLElement>(".cm-deletedLine")], "cm-deletedText"),
+		inserted: marked([...editor.contentDOM.querySelectorAll<HTMLElement>(".cm-changedLine")], "cm-changedText"),
+	};
+}
+
 // What the harness runs, by name; assigned rather than declared on Window, which would give every renderer file the property.
 Object.assign(window, {
 	layoutScenarios: {
@@ -249,5 +264,6 @@ Object.assign(window, {
 		outOfView,
 		stability,
 		metricsChange,
+		marks,
 	},
 });

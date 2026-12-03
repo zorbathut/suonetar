@@ -18,6 +18,7 @@ import {
 	panesStops,
 	type RegionThree,
 } from "./panes-regions.ts";
+import { chunkMarks } from "./vendor/codemirror-merge/chunk-marks.ts";
 import { Chunk } from "./vendor/codemirror-merge/index.ts";
 
 // The spacer, fold and chunk machinery here follows MergeView in @codemirror/merge (MIT, Marijn Haverbeke and others), widened to three editors.
@@ -100,12 +101,8 @@ function marksDecorations(view: EditorView, marks: readonly Marks[]): Decoration
 				ranges.push(lineDeco.range(line.from));
 				pos = line.to + 1;
 			}
-			for (const change of chunk.changes) {
-				const [cFrom, cTo] = m.side === "a" ? [from + change.fromA, from + change.toA] : [from + change.fromB, from + change.toB];
-				const [markFrom, markTo] = [Math.max(cFrom, vpFrom), Math.min(cTo, doc.length, vpTo)];
-				if (markFrom < markTo) {
-					ranges.push(textDeco.range(markFrom, markTo));
-				}
+			for (const mark of chunkMarks(chunk, doc, m.side, vpFrom, vpTo)) {
+				ranges.push(textDeco.range(mark.from, mark.to));
 			}
 		}
 	}

@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { LAYOUT_TEST_TIMEOUT, type LayoutPage, layoutPage, layoutPageRemove, layoutRun } from "../main/test-support/layout-harness.ts";
 
-// The inline diff's deletions under real layout, in Electron (merge-layout.page.ts): lazy groups of deleted lines, height estimates against CodeMirror's height map, and the page's height staying put once the reader has scrolled through.
+// The inline diff's deletions under real layout, in Electron (merge-layout.page.ts): lazy groups of deleted lines, height estimates against CodeMirror's height map, and the page's height staying put once the reader has scrolled through. Also which lines the inline diff gives changed-text marks, as drawn.
 
 type Result = { readonly [key: string]: unknown };
 
@@ -127,6 +127,18 @@ describe("merge view deletion layout", () => {
 			expect(r.drawn).toBe(true);
 			expect(r.leftDom).toBe(true);
 			expect(num(r, "after")).toBe(num(r, "before"));
+		},
+		LAYOUT_TEST_TIMEOUT,
+	);
+});
+
+describe("merge view changed-text marks", () => {
+	it.concurrent(
+		"marks a line edited in part, on both sides, and not lines deleted or added whole",
+		async () => {
+			const r = await run("marks");
+			expect(r.deleted).toEqual({ "the value is computed here": true, "entirely gone": false });
+			expect(r.inserted).toEqual({ "the value is derived here": true, "brand new line": false, "another new one": false });
 		},
 		LAYOUT_TEST_TIMEOUT,
 	);

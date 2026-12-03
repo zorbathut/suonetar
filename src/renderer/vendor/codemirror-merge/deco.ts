@@ -3,6 +3,8 @@ import {EditorView, Decoration, DecorationSet, ViewPlugin, ViewUpdate,
 import {EditorState, RangeSetBuilder, Text, StateField, StateEffect, RangeSet, Prec} from "@codemirror/state"
 import {Chunk} from "./chunk"
 import {ChunkField, mergeConfig} from "./merge"
+// Suonetar: which text of a chunk gets a changed-text mark.
+import {chunkMarks} from "./chunk-marks"
 
 export const decorateChunks = ViewPlugin.fromClass(class {
   deco: DecorationSet
@@ -43,11 +45,14 @@ const changedLineGutterMarker = new class extends GutterMarker {
   elementClass = "cm-changedLineGutter"
 }
 
+// Suonetar: `viewport`, which the changed-text marks are limited to, since a file added outright is one chunk, however long.
 function buildChunkDeco(chunk: Chunk, doc: Text, isA: boolean, highlight: boolean,
                         builder: RangeSetBuilder<Decoration>,
-                        gutterBuilder: RangeSetBuilder<GutterMarker> | null) {
+                        gutterBuilder: RangeSetBuilder<GutterMarker> | null,
+                        viewport: {from: number, to: number}) {
   let from = isA ? chunk.fromA : chunk.fromB, to = isA ? chunk.toA : chunk.toB
-  let changeI = 0
+  // Suonetar: the marks chunkMarks keeps, rather than every change, so that a line changed whole gets none.
+  let marks = highlight ? chunkMarks(chunk, doc, isA ? "a" : "b", viewport.from, viewport.to) : [], markI = 0
   if (from != to) {
     builder.add(from, from, changedLine)
     builder.add(from, to, isA ? deleted : inserted)
@@ -60,15 +65,7 @@ function buildChunkDeco(chunk: Chunk, doc: Text, isA: boolean, highlight: boolea
         continue
       }
       let lineEnd = pos + iter.value.length
-      if (highlight) while (changeI < chunk.changes.length) {
-        let nextChange = chunk.changes[changeI]
-        let nextFrom = from + (isA ? nextChange.fromA : nextChange.fromB)
-        let nextTo = from + (isA ? nextChange.toA : nextChange.toB)
-        let chFrom = Math.max(pos, nextFrom), chTo = Math.min(lineEnd, nextTo)
-        if (chFrom < chTo) builder.add(chFrom, chTo, changedText)
-        if (nextTo < lineEnd) changeI++
-        else break
-      }
+      for (; markI < marks.length && marks[markI].from < lineEnd; markI++) builder.add(marks[markI].from, marks[markI].to, changedText)
       pos = lineEnd
     }
   }
@@ -84,7 +81,7 @@ function getChunkDeco(view: EditorView) {
     if ((isA ? chunk.fromA : chunk.fromB) >= to) break
     if ((isA ? chunk.toA : chunk.toB) > from) {
       if (!overrideChunk || !overrideChunk(view.state, chunk, builder, gutterBuilder))
-        buildChunkDeco(chunk, view.state.doc, isA, highlightChanges, builder, gutterBuilder)
+        buildChunkDeco(chunk, view.state.doc, isA, highlightChanges, builder, gutterBuilder, view.viewport)
     }
   }
   return {deco: builder.finish(), gutter: gutterBuilder && gutterBuilder.finish()}
