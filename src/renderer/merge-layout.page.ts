@@ -2,9 +2,8 @@
 import "./style.css";
 import { LanguageDescription } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
-import type { Extension } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { editorCreate } from "./editor.ts";
+import { editorSection, frames, lines, pageDoc, settle } from "./test-support/layout-page.ts";
 import { deletionMetrics, deletionMetricsSet } from "./vendor/codemirror-merge/deletion-layout.ts";
 import { wrapIndentAttributes } from "./wrap-indent.ts";
 
@@ -24,60 +23,6 @@ const INDENTS = ["", "  ", "    ", "\t", "\t\t", "      ", "\t  "];
 
 function lineIndented(i: number): string {
 	return `${INDENTS[i % INDENTS.length]}value${i} = call(${i}, "${LOREM.slice(0, (i * 13) % 60)}");`;
-}
-
-function lines(count: number, line: (i: number) => string, prefix: string): string[] {
-	return Array.from({ length: count }, (_, i) => `${prefix}${line(i)}`);
-}
-
-function frames(n: number): Promise<void> {
-	return new Promise((resolve) => {
-		const step = (left: number): void => {
-			if (left === 0) {
-				resolve();
-			} else {
-				requestAnimationFrame(() => step(left - 1));
-			}
-		};
-		step(n);
-	});
-}
-
-// Long enough for an editor's first measures, the metrics' dispatch, and the groups re-estimated after it.
-function settle(): Promise<void> {
-	return frames(20);
-}
-
-// The app's layout: the scroller (#doc) holding the view and a section per file.
-function pageDoc(): { readonly scroller: HTMLElement; readonly view: HTMLElement } {
-	const body = document.createElement("div");
-	body.id = "body";
-	const scroller = document.createElement("main");
-	scroller.id = "doc";
-	const view = document.createElement("div");
-	view.className = "commit-view";
-	scroller.append(view);
-	body.append(scroller);
-	document.body.append(body);
-	return { scroller, view };
-}
-
-function editorSection(parent: HTMLElement, path: string, original: string, doc: string, extensions: Extension = []): EditorView {
-	const section = document.createElement("section");
-	section.className = "file";
-	const body = document.createElement("div");
-	body.className = "section-body";
-	section.append(body);
-	parent.append(section);
-	return editorCreate(body, {
-		path,
-		doc,
-		original,
-		editable: true,
-		onChange: undefined,
-		extensions,
-		indentation: { style: undefined, size: undefined, tabWidth: undefined },
-	});
 }
 
 // The deletion widget showing lines, not an insertion's empty one.
