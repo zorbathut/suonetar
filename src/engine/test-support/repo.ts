@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { type GitRunner, gitRunnerSpawn, hookRunnerSpawn, type Repo, repoOpen } from "../git.ts";
+import { envInherited, type GitRunner, gitRunnerSpawn, hookRunnerSpawn, type Repo, repoOpen } from "../git.ts";
 
 export type Fixture = {
 	readonly dir: string;
@@ -58,12 +58,12 @@ function envIsolated(home: string): Record<string, string> {
 	return { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", HOME: home, XDG_CONFIG_HOME: home };
 }
 
-// A plain user environment, as Claude Code's git would see it: fixed identity and dates, isolated config, nothing engine-specific.
+// A plain user environment, as Claude Code's git would see it: fixed identity and dates, isolated config, nothing engine-specific; and nothing pointing git at another repository, as `git rebase -x` does for the command it runs, which would send the fixture's git to that repository instead of the fixture's.
 function envUser(home: string): Record<string, string> {
 	clock += 60;
 	const date = `${clock} +0000`;
 	return {
-		...process.env,
+		...envInherited(process.env),
 		...envIsolated(home),
 		LANG: "C",
 		LC_ALL: "C",
