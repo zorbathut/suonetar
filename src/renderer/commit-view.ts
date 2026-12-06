@@ -214,6 +214,11 @@ export class CommitView {
 		return this.#doc.oid;
 	}
 
+	// Whether editors are still being built in idle time; the layout fuzzer waits for that before judging whether the page has settled.
+	get idleBuilding(): boolean {
+		return this.#idleHandle !== undefined;
+	}
+
 	get #editable(): boolean {
 		return this.#source.kind === "commit" && this.#source.readOnly === undefined;
 	}
