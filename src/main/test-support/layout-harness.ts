@@ -71,7 +71,8 @@ type Exit = { readonly output: string; readonly timedOut: boolean };
 
 // Runs Electron to its end, killing it after RUN_TIMEOUT; resolves once it has closed, its output complete.
 function electronRun(binary: string, args: readonly string[]): Promise<Exit> {
-	const env = { ...process.env };
+	// Electron's warnings about the page's security settings are for apps, not test pages, and would fail every run.
+	const env: NodeJS.ProcessEnv = { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" };
 	delete env.ELECTRON_RUN_AS_NODE;
 	return new Promise((resolve, reject) => {
 		const child = spawn(binary, args, { env, stdio: ["ignore", "pipe", "pipe"] });
