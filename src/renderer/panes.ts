@@ -519,7 +519,7 @@ export class Panes {
 		}
 	}
 
-	// Lines the panes up at the start of every unchanged region (and at the top of the visible area inside a long one), in page coordinates so that a search panel open in one pane counts, then pads the shorter panes to the longest. As MergeView's updateSpacers, except that below the drawn viewport the leveling is only counted, its spacers' height going into the end padding: a spacer placed among undrawn lines makes CodeMirror estimate them anew, so the next pass would place its spacers elsewhere and the panes would never settle. Regions get their spacers as they come into the viewport, which reaches past the visible area.
+	// Lines the panes up at the start of every unchanged region (and at the top of the visible area inside a long one), in page coordinates so that a search panel open in one pane counts, then pads the shorter panes to the longest. As MergeView's updateSpacers, except that below the drawn viewport the leveling is only counted, its spacers' height going into the end padding: a spacer placed among undrawn lines makes CodeMirror estimate them anew, so the next pass would place its spacers elsewhere and the panes would never settle. So above the drawn viewport a pass places, replaces and removes no spacer: an unchanged region starting above it in any pane isn't leveled (leveling there flips between two sets of spacers for good), the spacers there stay as they are (dropping them as regions leave the top would move the page under the reader), and the first leveling point drawn in every pane (an unchanged region's start, or the top of a long run) makes up whatever the lines above leave uneven. A region starting above the viewport in one pane but drawn in another is levelled only from there on, which is off screen while the panes' drawn ranges are within CodeMirror's margin of each other. Regions get their spacers as they come into the viewport, which reaches past the visible area.
 	#align(): void {
 		const panes = this.#panes.map(
 			({ view, doc }): PaneAlign => ({
@@ -532,10 +532,14 @@ export class Panes {
 				spacers: [],
 			}),
 		);
-		// The height a spacer already there adds counts until the pass reaches it.
+		// The height a spacer already there adds counts until the pass reaches it, where the pass replaces it. One above the drawn viewport it keeps, and its height with it, unless an edit has moved it off a line's start.
 		const passOld = (p: PaneAlign, pos: number): void => {
 			for (; p.old.value !== null && p.old.from < pos; p.old.next()) {
-				p.offset -= spacerHeight(p.old.value);
+				if (p.old.from < p.view.viewport.from && p.view.state.doc.lineAt(p.old.from).from === p.old.from) {
+					p.spacers.push(p.old.value.range(p.old.from));
+				} else {
+					p.offset -= spacerHeight(p.old.value);
+				}
 			}
 		};
 		const level = (posOf: (p: PaneAlign) => number, place: boolean): void => {
@@ -566,13 +570,15 @@ export class Panes {
 				level((p) => p.start(r), false);
 				continue;
 			}
-			level((p) => p.start(r), true);
-			// The run holds the same text in every pane, so the same offset into it is the same line in each.
+			if (panes.every((p) => p.start(r) >= p.view.viewport.from)) {
+				level((p) => p.start(r), true);
+			}
+			// The run holds the same text in every pane, so the same offset into it is the same line in each; the first one drawn in all of them, since below a pane's own viewport start it would place a spacer among undrawn lines, and next to one kept there.
 			const next = regions[i + 1];
 			const length = (p: PaneAlign): number => (next === undefined ? p.view.state.doc.length : p.start(next)) - p.start(r);
-			const into = Math.min(...panes.map((p) => p.view.viewport.from - p.start(r)));
+			const into = Math.max(...panes.map((p) => p.view.viewport.from - p.start(r)));
 			const right = panes.at(-1);
-			if (right === undefined || into <= 0 || panes.some((p) => into >= length(p)) || length(right) <= SYNC_RUN_MIN) {
+			if (right === undefined || into <= 0 || panes.some((p) => into >= length(p) || p.start(r) + into > p.view.viewport.to) || length(right) <= SYNC_RUN_MIN) {
 				continue;
 			}
 			const at = right.start(r) + into;
