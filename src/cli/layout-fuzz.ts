@@ -2,6 +2,7 @@
 //
 //   npm run fuzz -- --seeds 0-999 [--jobs 4] [--out fuzz-out] [--shrink-tries 60]
 //   npm run fuzz -- --case fuzz-out/seed-17.min.json      (reruns one case, printing what it found)
+//   npm run fuzz -- --seeds 0-199 --census [--jobs 4] [--out fuzz-out]   (runs every case to its end, counting each kind of violation)
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -25,10 +26,10 @@ type Outcome = { readonly violations: readonly Violation[]; readonly done: numbe
 
 class ErrorUsage extends Error {}
 
-// What a run of `c` found; a run that crashed or timed out is a violation of its own kind.
-async function run(page: LayoutPage, c: FuzzCase): Promise<Outcome> {
+// What a run of `c` found, in the page's `scenario` (`fuzz` stops at the first action with violations, `census` doesn't); a run that crashed or timed out is a violation of its own kind.
+async function run(page: LayoutPage, c: FuzzCase, scenario: "fuzz" | "census" = "fuzz"): Promise<Outcome> {
 	try {
-		const result = await layoutRun(page, "fuzz", { input: c, width: c.window.width, height: c.window.height, zoom: c.zoom, timeoutMs: RUN_TIMEOUT_MS });
+		const result = await layoutRun(page, scenario, { input: c, width: c.window.width, height: c.window.height, zoom: c.zoom, timeoutMs: RUN_TIMEOUT_MS });
 		if (typeof result !== "object" || result === null || !("violations" in result) || !Array.isArray(result.violations) || !("done" in result)) {
 			throw new Error(`the page gave ${JSON.stringify(result).slice(0, 200)}`);
 		}
@@ -145,6 +146,59 @@ async function campaign(page: LayoutPage, seeds: readonly number[], jobs: number
 	return { failed, slow };
 }
 
+// A violation in a census, with what it came after: the action's kind, the layout then, and for a move, how far from its place it ended.
+type CensusEntry = {
+	readonly seed: number;
+	readonly action: number;
+	readonly kind: string;
+	readonly after: string;
+	readonly layout: string;
+	readonly ended: number | undefined;
+	readonly detail: string;
+};
+
+function censusEntry(seed: number, c: FuzzCase, v: Violation): CensusEntry {
+	let layout: string = c.layout;
+	for (const a of c.actions.slice(0, Math.max(0, v.action))) {
+		if (a.kind === "layout") {
+			layout = a.layout;
+		}
+	}
+	const ended = /ending (-?[\d.]+)px/.exec(v.detail)?.[1];
+	return { seed, action: v.action, kind: v.kind, after: c.actions[v.action]?.kind ?? "building", layout, ended: ended === undefined ? undefined : Number(ended), detail: v.detail };
+}
+
+// Runs every case to its end once and counts its violations by kind, the action they came after and the layout then, how many cases each came up in, and for moves how far they ended: how often each mechanism comes up, which finding cases one at a time can't tell, since a case stops at its first. Saves them all as census.json.
+async function census(page: LayoutPage, seeds: readonly number[], jobs: number, out: string): Promise<void> {
+	const entries: CensusEntry[] = [];
+	let next = 0;
+	const worker = async (): Promise<void> => {
+		for (let seed = seeds[next++]; seed !== undefined; seed = seeds[next++]) {
+			const c = fuzzCaseMake(seed);
+			const { violations } = await run(page, c, "census");
+			entries.push(...violations.map((v) => censusEntry(seed, c, v)));
+			console.log(`seed ${seed}: ${violations.length} violations`);
+		}
+	};
+	await Promise.all(Array.from({ length: jobs }, worker));
+	writeFileSync(join(out, "census.json"), JSON.stringify({ machine: machine(), seeds: seeds.length, entries }));
+	const groups = new Map<string, CensusEntry[]>();
+	for (const e of entries) {
+		const key = `${e.kind} after ${e.after} in ${e.layout}`;
+		groups.set(key, [...(groups.get(key) ?? []), e]);
+	}
+	const size = (es: readonly CensusEntry[]): string => {
+		const ends = es.flatMap((e) => (e.ended === undefined ? [] : [Math.abs(e.ended)]));
+		return ends.length === 0
+			? ""
+			: `; ended ≤25px ${ends.filter((x) => x <= 25).length}, ≤100px ${ends.filter((x) => x > 25 && x <= 100).length}, more ${ends.filter((x) => x > 100).length}`;
+	};
+	console.log(`${seeds.length} seeds, ${entries.length} violations:`);
+	for (const [key, es] of [...groups].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))) {
+		console.log(`${String(es.length).padStart(5)} in ${String(new Set(es.map((e) => e.seed)).size).padStart(3)} seeds: ${key}${size(es)}`);
+	}
+}
+
 async function main(): Promise<void> {
 	const { values } = parseArgs({
 		options: {
@@ -153,10 +207,11 @@ async function main(): Promise<void> {
 			jobs: { type: "string", default: String(Math.max(1, Math.floor(availableParallelism() / 2))) },
 			out: { type: "string", default: "fuzz-out" },
 			"shrink-tries": { type: "string", default: "60" },
+			census: { type: "boolean", default: false },
 		},
 	});
 	if ((values.seeds === undefined) === (values.case === undefined)) {
-		throw new ErrorUsage("usage: npm run fuzz -- --seeds A-B [--jobs N] [--out DIR] [--shrink-tries N] | --case FILE");
+		throw new ErrorUsage("usage: npm run fuzz -- --seeds A-B [--census] [--jobs N] [--out DIR] [--shrink-tries N] | --case FILE");
 	}
 	const out = resolve(values.out);
 	// Each run's Electron profile and input go here rather than in the system's temporary directory, which may be a small RAM disk shared with much else (TMPDIR on POSIX, TEMP and TMP on Windows).
@@ -176,6 +231,10 @@ async function main(): Promise<void> {
 			return;
 		}
 		const seeds = seedsParse(values.seeds ?? "");
+		if (values.census) {
+			await census(page, seeds, countParse(values.jobs, "jobs", 1), out);
+			return;
+		}
 		const { failed, slow } = await campaign(page, seeds, countParse(values.jobs, "jobs", 1), out, countParse(values["shrink-tries"], "shrink-tries", 0));
 		const list = (seeds: readonly number[]): string => (seeds.length === 0 ? "" : `: ${seeds.join(", ")}`);
 		console.log(

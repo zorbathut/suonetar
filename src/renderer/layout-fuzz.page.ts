@@ -463,7 +463,6 @@ function loggedTake(action: number): FuzzViolation[] {
 	return logged.splice(0).map((detail) => ({ action, kind: "logged", detail }));
 }
 
-// Runs a case: builds the view (action -1), then does each action, checking after each. Stops at the first action with violations, since what follows would be judged on a page already wrong.
 // The app's page showing the case's commit, as main.ts would show it.
 async function caseShow(c: FuzzCase): Promise<{ readonly cv: CommitViewApi; readonly scroller: HTMLElement }> {
 	pageBuild();
@@ -535,15 +534,24 @@ async function caseShow(c: FuzzCase): Promise<{ readonly cv: CommitViewApi; read
 	return { cv: commitView, scroller };
 }
 
-async function fuzz(input: unknown): Promise<unknown> {
-	const c = fuzzCaseParse(input);
+function fuzz(input: unknown): Promise<unknown> {
+	return caseRun(fuzzCaseParse(input), false);
+}
+
+// For a census of how often each kind of violation comes up (the runner's --census).
+function census(input: unknown): Promise<unknown> {
+	return caseRun(fuzzCaseParse(input), true);
+}
+
+// Runs a case: builds the view (action -1), then does each action, checking after each. Stops at the first action with violations, since what follows would be judged on a page already wrong, unless `throughout`: then it runs to the end however much goes wrong, which is for counting violations, not for finding cases.
+async function caseRun(c: FuzzCase, throughout: boolean): Promise<{ readonly violations: readonly FuzzViolation[]; readonly done: number }> {
 	const { cv: commitView, scroller } = await caseShow(c);
 	const violations: FuzzViolation[] = [...(await settle(commitView, scroller, -1, FIRST)), ...unevenness(scroller, -1), ...loggedTake(-1)];
 	let done = 0;
 	const start = performance.now();
 	for (const [i, action] of c.actions.entries()) {
 		// What's left of a case that ran too long goes unjudged (`done` says how far it got), rather than lost with the process.
-		if (violations.length > 0 || performance.now() - start > CASE_MS) {
+		if ((violations.length > 0 && !throughout) || performance.now() - start > CASE_MS) {
 			break;
 		}
 		const { check, watch } = act(action, i, c, commitView, scroller);
@@ -680,4 +688,4 @@ async function controls(input: unknown): Promise<unknown> {
 }
 
 // What the harness runs, by name; assigned rather than declared on Window, which would give every renderer file the property.
-Object.assign(window, { layoutScenarios: { fuzz, controls } });
+Object.assign(window, { layoutScenarios: { fuzz, census, controls } });
