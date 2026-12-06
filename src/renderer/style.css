@@ -777,6 +777,11 @@ section.record {
 	background: var(--bg);
 }
 
+/* The theme's 4px, and the padding that makes a pane as tall as the tallest (panes.ts, endPadField); three classes, to win over the theme's own two. */
+.panes .cm-editor .cm-content {
+	padding-bottom: calc(4px + var(--pane-end-pad, 0px));
+}
+
 .pane-caption {
 	padding: 2px 8px;
 	font-size: 11px;

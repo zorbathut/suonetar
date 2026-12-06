@@ -161,8 +161,8 @@ function spacerHeight(deco: Decoration): number {
 	return widget.height;
 }
 
-function spacerAt(pos: number, height: number, side: -1 | 1): Range<Decoration> {
-	return Decoration.widget({ widget: new Spacer(height), block: true, side }).range(pos);
+function spacerAt(pos: number, height: number): Range<Decoration> {
+	return Decoration.widget({ widget: new Spacer(height), block: true, side: -1 }).range(pos);
 }
 
 const spacersSet = StateEffect.define<DecorationSet>();
@@ -210,6 +210,14 @@ class Fold extends WidgetType {
 		return e instanceof MouseEvent;
 	}
 }
+
+// The padding below a pane's last line that makes it as tall as the tallest pane, in whole pixels (CodeMirror reads padding as an integer). Padding rather than a spacer at the document's end, which would sit among undrawn lines whenever the end is below the viewport, where CodeMirror would estimate them anew around it, and the next pass would see a different height. Applied on top of the theme's 4px (see .panes .cm-content in style.css).
+const endPadSet = StateEffect.define<number>();
+const endPadField = StateField.define<number>({
+	create: () => 0,
+	update: (pad, tr) => tr.effects.findLast((e) => e.is(endPadSet))?.value ?? pad,
+	provide: (f) => EditorView.contentAttributes.from(f, (pad) => ({ style: `--pane-end-pad: ${pad}px` })),
+});
 
 const foldsSet = StateEffect.define<DecorationSet>();
 const foldsField = StateField.define<DecorationSet>({
@@ -312,7 +320,7 @@ export class Panes {
 		this.#ab = this.#abChunks.map((k) => chunkLines(k, this.#leftText, this.#middleText));
 		const field = rightChunksField(this.#middleText, shape.kind === "two" ? undefined : this.#leftText);
 		this.#rightChunks = field;
-		const shared = [spacersField, foldsField, EditorView.updateListener.of((u) => this.#updated(u))];
+		const shared = [spacersField, foldsField, endPadField, EditorView.updateListener.of((u) => this.#updated(u))];
 		const paneMake = (doc: string | undefined, marks: readonly Marks[]): EditorView =>
 			editorCreate(el("div", {}), {
 				path: spec.path,
@@ -557,7 +565,7 @@ export class Panes {
 				if (max - height > EPSILON) {
 					p.offset += max - height;
 					if (place) {
-						p.spacers.push(spacerAt(pos, max - height, -1));
+						p.spacers.push(spacerAt(pos, max - height));
 					} else {
 						p.counted += max - height;
 					}
@@ -596,33 +604,33 @@ export class Panes {
 		}
 		const ends = panes.map((p) => {
 			passOld(p, p.view.state.doc.length + 1);
-			return { p, bottom: p.top + p.view.contentHeight + p.offset };
+			return { p, bottom: p.top + p.view.contentHeight - p.view.state.field(endPadField) + p.offset };
 		});
 		// The padding at the end makes up what leveling past the viewport only counted, so the panes are as tall as when fully lined up, and stay that tall as more of them gets drawn.
 		const max = Math.max(...ends.map((e) => e.bottom));
-		for (const { p, bottom } of ends) {
-			if (max - bottom + p.counted > EPSILON) {
-				p.spacers.push(spacerAt(p.view.state.doc.length, max - bottom + p.counted, 1));
-			}
-		}
-		const changed = panes.flatMap((p) => {
+		const changed = ends.flatMap(({ p, bottom }) => {
 			const next = Decoration.set(p.spacers);
-			return spacersSame(next, p.view.state.field(spacersField)) ? [] : [{ p, next }];
+			const pad = Math.round(Math.max(0, max - bottom + p.counted));
+			const same = spacersSame(next, p.view.state.field(spacersField)) && pad === p.view.state.field(endPadField);
+			return same ? [] : [{ p, next, pad }];
 		});
 		const input = panes.map((p) => `${p.view.viewport.from}-${p.view.viewport.to}@${p.view.contentDOM.clientWidth}`).join(" ");
 		const docs = panes.map((p) => p.view.state.doc);
 		const verdict = this.#churn.pass(input, docs, changed.length > 0, performance.now());
 		if (verdict === "trip") {
-			const sets = changed.map(({ p, next }) => `${spacersShow(p.view.state.field(spacersField), p.view.state.doc)} -> ${spacersShow(next, p.view.state.doc)}`);
+			const sets = changed.map(
+				({ p, next, pad }) =>
+					`${spacersShow(p.view.state.field(spacersField), p.view.state.doc)} end ${p.view.state.field(endPadField)} -> ${spacersShow(next, p.view.state.doc)} end ${pad}`,
+			);
 			// Placeholder copy: the first argument shows in the status bar.
 			this.#right.state.facet(layoutChurnReport)(
 				`the panes of ${this.#path} kept realigning, so they were left as they are; this is a bug`,
-				`viewports@widths, newest last: ${this.#churn.recent().join(" | ")}\nspacers (line:height) changing: ${sets.join("\n")}`,
+				`viewports@widths, newest last: ${this.#churn.recent().join(" | ")}\nspacers (line:height) and end padding changing: ${sets.join("\n")}`,
 			);
 		}
 		if (verdict === "dispatch") {
-			for (const { p, next } of changed) {
-				p.view.dispatch({ effects: spacersSet.of(next) });
+			for (const { p, next, pad } of changed) {
+				p.view.dispatch({ effects: [spacersSet.of(next), endPadSet.of(pad)] });
 			}
 		}
 	}

@@ -1,9 +1,10 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { LAYOUT_TEST_TIMEOUT, type LayoutPage, layoutPage, layoutPageRemove, layoutRun } from "../main/test-support/layout-harness.ts";
-import type { FuzzCase } from "./test-support/fuzz-case.ts";
+import { type FuzzCase, fuzzCaseParse } from "./test-support/fuzz-case.ts";
 
-// The layout fuzzer's page (layout-fuzz.page.ts) on cases written here: that it runs a case through, and that each of its checks reports what it is there to catch. Shrunk cases the fuzzer found go in here too, each with the fix that made it pass.
+// The layout fuzzer's page (layout-fuzz.page.ts) on cases written here: that it runs a case through, and that each of its checks reports what it is there to catch. Then every case in test-support/fuzz-fixtures, each a shrunk case the fuzzer found failing, added with the fix that made it pass.
 
 let page: LayoutPage | undefined;
 
@@ -79,6 +80,23 @@ describe("layout fuzz page", () => {
 				uneven: ["uneven"],
 				logged: ["logged"],
 			});
+		},
+		LAYOUT_TEST_TIMEOUT,
+	);
+});
+
+const FIXTURES = join(import.meta.dirname, "test-support/fuzz-fixtures");
+
+describe("layout fuzz fixtures", () => {
+	it.concurrent.each(
+		readdirSync(FIXTURES)
+			.filter((f) => f.endsWith(".json"))
+			.sort(),
+	)(
+		"%s",
+		async (name) => {
+			const c = fuzzCaseParse(JSON.parse(readFileSync(join(FIXTURES, name), "utf8")));
+			expect(await run(c)).toEqual({ violations: [], done: c.actions.length });
 		},
 		LAYOUT_TEST_TIMEOUT,
 	);
