@@ -88,8 +88,8 @@ type Section = {
 	shownOid: string | undefined;
 };
 
-// A line of a file the reader is at, and how far below the top of the view its text starts.
-type Place = { readonly section: Section; readonly pos: number; readonly offset: number };
+// A line of a file the reader is at, or its section where the reader is above its text (undefined `pos`), and how far below the top of the view that starts.
+type Place = { readonly section: Section; readonly pos: number | undefined; readonly offset: number };
 
 // The most text (each file's draft and parent) built in idle time; files past it are built as they come near.
 const IDLE_BUILD_BYTES = 2 * 1024 * 1024;
@@ -664,14 +664,23 @@ export class CommitView {
 		this.#idleHandle = requestIdleCallback(step);
 	}
 
-	// The line of the file at the top of the view, and how far below the view's top it is.
+	// The reader's place: the line of the file at the top of the view, or the section it is in, and how far below the view's top it is.
 	#placeTake(): Place | undefined {
-		const section = this.#sections[this.#sectionCurrent()];
-		const editor = section?.editor;
-		if (section === undefined || editor === undefined) {
+		const top = this.#host.scroller.getBoundingClientRect().top;
+		// The section the view's top is in: not the current section, which is the focused one when it is in view.
+		const section = this.#sections.find((s) => {
+			const r = s.root.getBoundingClientRect();
+			return r.top <= top && r.bottom > top;
+		});
+		// None where the view's top is between sections or above the files, which the browser's own anchoring keeps.
+		if (section === undefined) {
 			return undefined;
 		}
-		const top = this.#host.scroller.getBoundingClientRect().top;
+		// The section itself where its editor isn't built or the view's top is above its text (a file's header, a pane's caption, which a switch replaces): holding a line below the top would move what is there.
+		const editor = section.editor;
+		if (editor === undefined || editor.documentTop > top) {
+			return { section, pos: undefined, offset: section.root.getBoundingClientRect().top - top };
+		}
 		const pos = editor.lineBlockAtHeight(top - editor.documentTop).from;
 		return { section, pos, offset: this.#placeTop(editor, pos) - top };
 	}
@@ -691,11 +700,13 @@ export class CommitView {
 		const scroller = this.#host.scroller;
 		const tick = (): void => {
 			const editor = place.section.editor;
-			if (this.#destroyed || editor === undefined || ++frames > PLACE_HOLD_FRAMES) {
+			if (this.#destroyed || (place.pos !== undefined && editor === undefined) || ++frames > PLACE_HOLD_FRAMES) {
 				this.#placeRelease();
 				return;
 			}
-			scroller.scrollTop += this.#placeTop(editor, Math.min(place.pos, editor.state.doc.length)) - scroller.getBoundingClientRect().top - place.offset;
+			const now =
+				place.pos === undefined || editor === undefined ? place.section.root.getBoundingClientRect().top : this.#placeTop(editor, Math.min(place.pos, editor.state.doc.length));
+			scroller.scrollTop += now - scroller.getBoundingClientRect().top - place.offset;
 			this.#placeFrame = requestAnimationFrame(tick);
 		};
 		for (const type of ["wheel", "pointerdown", "keydown"]) {
