@@ -10,6 +10,14 @@ A commit-stack editor for plain git: scrub through a series of commits, open any
 - `npm run check` type-checks (`tsconfig.json` for engine, main, and preload; `tsconfig.renderer.json`, built with `tsc -b`, for the DOM side, against the declarations of the vendored code, which it builds first as a referenced project under that code's own settings) and lints; `npm test` runs the Vitest suite, which drives real git, and runs the renderer's layout tests (`*-layout.test.ts`, their pages built on `src/renderer/test-support/layout-page.ts`) in a hidden Electron window, headless on Linux, through `src/main/test-support/layout-harness.ts`; they need the Electron binary, which `npx install-electron` fetches if it is missing.
 - Layout: `src/engine` (git operations, Node only), `src/main` (Electron main process, hosts the engine), `src/preload` (the IPC bridge), `src/shared` (types both sides of IPC use), `src/renderer` (the UI; no Node access), with `src/renderer/vendor` holding third-party source we change (its own TypeScript project; Biome skips upstream's files).
 
+## Layout feedback loops
+
+Code that dispatches decorations from measured geometry (the panes' spacers in `panes.ts`, the deleted lines' metrics in `vendor/codemirror-merge/deletion-layout.ts`) feeds a loop: CodeMirror estimates heights anew in response, and the next measure sees them. That loop has repeatedly failed to settle (flicker), settled moving the page under the reader (jumps), or settled wrong (panes out of level), on particular files, widths, zooms and scroll paths.
+
+- Change decorations only where every editor involved has drawn and measured: never among undrawn lines, above or below the viewport, whose heights are estimates that a change makes CodeMirror redo.
+- Every geometry-driven dispatcher asks a `churnWatch` (`vendor/codemirror-merge/churn.ts`) before dispatching, and reports through the `layoutChurnReport` facet when it trips; the commit view routes that to the status bar. The watch counts dispatches that revisit an earlier input with the documents unchanged and nobody touching anything (any reader input starts the count afresh), so a trip is a bug as long as the key a dispatcher gives it covers everything its pass reads: whatever a pass newly reads goes into its key.
+- Layout tests fail on anything the page logs at warning or error level, so every one of them is a tripwire too.
+
 ## Standards
 
 Language-agnostic standards, always in force:

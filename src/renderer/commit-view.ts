@@ -15,6 +15,7 @@ import type { Overview, OverviewKind, OverviewMark } from "./overview.ts";
 import { Panes, type PanesKind, type PanesSpec, panesKindFor } from "./panes.ts";
 import { saveBytesFile, saveBytesMessage } from "./save-bytes.ts";
 import { worktreeLabel } from "./stack-view.ts";
+import { layoutChurnReport } from "./vendor/codemirror-merge/churn.ts";
 import { type Chunk, getChunks } from "./vendor/codemirror-merge/index.ts";
 
 type Doc = Wire<CommitDocument>;
@@ -52,6 +53,8 @@ export type CommitViewHost = {
 	readonly layout: () => Layout;
 	// The strip beside the scrollbar the view marks its changes on while it exists.
 	readonly overview: Overview;
+	// Reports a failure the reader should know of, outside any action.
+	readonly report: (what: string, err: unknown) => void;
 };
 
 // Where an overview tick jumps to: a position in the section's editor, or, for a tick over the whole file, its first change in the tick's lane.
@@ -517,6 +520,7 @@ export class CommitView {
 			// Outside the diff, which layouts replace.
 			extensions: [
 				s.editsField ?? [],
+				layoutChurnReport.of((what, details) => this.#host.report(what, new Error("details are in the developer console", { cause: details }))),
 				EditorView.updateListener.of((u) => {
 					if (u.docChanged) {
 						this.#host.overview.changed();

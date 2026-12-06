@@ -3,7 +3,13 @@
 	"vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
 	"files": {
 		"ignoreUnknown": false,
-		"includes": ["**", "!src/renderer/vendor/**/*.ts", "src/renderer/vendor/codemirror-merge/deletion-layout*.ts", "src/renderer/vendor/codemirror-merge/chunk-marks*.ts"]
+		"includes": [
+			"**",
+			"!src/renderer/vendor/**/*.ts",
+			"src/renderer/vendor/codemirror-merge/deletion-layout*.ts",
+			"src/renderer/vendor/codemirror-merge/chunk-marks*.ts",
+			"src/renderer/vendor/codemirror-merge/churn*.ts"
+		]
 	},
 	"formatter": { "enabled": true, "indentStyle": "tab", "lineWidth": 180 },
 	"linter": {

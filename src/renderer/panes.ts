@@ -19,6 +19,7 @@ import {
 	type RegionThree,
 } from "./panes-regions.ts";
 import { chunkMarks } from "./vendor/codemirror-merge/chunk-marks.ts";
+import { churnWatch, layoutChurnReport } from "./vendor/codemirror-merge/churn.ts";
 import { Chunk } from "./vendor/codemirror-merge/index.ts";
 
 // The spacer, fold and chunk machinery here follows MergeView in @codemirror/merge (MIT, Marijn Haverbeke and others), widened to three editors.
@@ -295,11 +296,14 @@ export class Panes {
 	#synced: readonly Chunk[] | undefined;
 	#frame = -1;
 	#destroyed = false;
+	readonly #path: string;
+	readonly #churn = churnWatch();
 
 	// Takes `right` into the panes' right-hand cell; the caller puts `root` in the page.
 	constructor(right: EditorView, spec: PanesSpec) {
 		const shape = spec.shape;
 		this.kind = shape.kind;
+		this.#path = spec.path;
 		this.#right = right;
 		const leftDoc = shape.kind === "two" ? shape.left : shape.parent;
 		this.#leftText = Text.of((leftDoc ?? "").split("\n"));
@@ -601,11 +605,34 @@ export class Panes {
 				p.spacers.push(spacerAt(p.view.state.doc.length, max - bottom + p.counted, 1));
 			}
 		}
-		for (const p of panes) {
+		const changed = panes.flatMap((p) => {
 			const next = Decoration.set(p.spacers);
-			if (!spacersSame(next, p.view.state.field(spacersField))) {
+			return spacersSame(next, p.view.state.field(spacersField)) ? [] : [{ p, next }];
+		});
+		const input = panes.map((p) => `${p.view.viewport.from}-${p.view.viewport.to}@${p.view.contentDOM.clientWidth}`).join(" ");
+		const docs = panes.map((p) => p.view.state.doc);
+		const verdict = this.#churn.pass(input, docs, changed.length > 0, performance.now());
+		if (verdict === "trip") {
+			const sets = changed.map(({ p, next }) => `${spacersShow(p.view.state.field(spacersField), p.view.state.doc)} -> ${spacersShow(next, p.view.state.doc)}`);
+			// Placeholder copy: the first argument shows in the status bar.
+			this.#right.state.facet(layoutChurnReport)(
+				`the panes of ${this.#path} kept realigning, so they were left as they are; this is a bug`,
+				`viewports@widths, newest last: ${this.#churn.recent().join(" | ")}\nspacers (line:height) changing: ${sets.join("\n")}`,
+			);
+		}
+		if (verdict === "dispatch") {
+			for (const { p, next } of changed) {
 				p.view.dispatch({ effects: spacersSet.of(next) });
 			}
 		}
 	}
+}
+
+// A pane's spacers as line:height pairs, for a report.
+function spacersShow(spacers: DecorationSet, doc: Text): string {
+	const shown: string[] = [];
+	for (const it = spacers.iter(); it.value !== null; it.next()) {
+		shown.push(`${doc.lineAt(it.from).number}:${spacerHeight(it.value).toFixed(2)}`);
+	}
+	return shown.join(" ");
 }

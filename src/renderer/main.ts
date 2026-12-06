@@ -235,6 +235,7 @@ const commitHost: CommitViewHost = {
 	collapsed: new Set(),
 	layout: () => layout,
 	overview,
+	report,
 };
 
 function stackRedraw(): void {

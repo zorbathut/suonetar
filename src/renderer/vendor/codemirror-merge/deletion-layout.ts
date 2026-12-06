@@ -3,6 +3,7 @@
 import { StateEffect, StateField, type Text } from "@codemirror/state";
 import { type EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import type { Chunk } from "./chunk";
+import { churnWatch, layoutChurnReport } from "./churn";
 import type { Change } from "./diff";
 
 // Deleted lines per `.cm-deletedGroup`.
@@ -46,6 +47,7 @@ function metricsRead(view: EditorView): DeletionMetrics | undefined {
 const deletionMetricsMeasure = ViewPlugin.fromClass(
 	class {
 		readonly view: EditorView;
+		readonly churn = churnWatch();
 
 		constructor(view: EditorView) {
 			this.view = view;
@@ -74,11 +76,21 @@ const deletionMetricsMeasure = ViewPlugin.fromClass(
 
 function metricsSet(view: EditorView, metrics: DeletionMetrics): void {
 	// The merge view may have been reconfigured away since.
-	if (view.plugin(deletionMetricsMeasure) === null) {
+	const plugin = view.plugin(deletionMetricsMeasure);
+	if (plugin === null) {
 		return;
 	}
 	const current = view.state.field(deletionMetrics);
-	if (current !== undefined && metricsClose(current, metrics)) {
+	const wants = current === undefined || !metricsClose(current, metrics);
+	const verdict = plugin.churn.pass(JSON.stringify(metrics), [view.state.doc], wants, performance.now());
+	if (verdict === "trip") {
+		// Placeholder copy: the first argument shows in the status bar.
+		view.state.facet(layoutChurnReport)(
+			"the deleted lines' height estimates kept changing, so they were left as they are; this is a bug",
+			`metrics, newest last: ${plugin.churn.recent().join(" | ")}`,
+		);
+	}
+	if (!wants || verdict !== "dispatch") {
 		return;
 	}
 	view.dispatch({ effects: deletionMetricsSet.of(metrics) });
