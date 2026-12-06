@@ -12,7 +12,7 @@ import { TIMEOUT_SCALE } from "../../engine/test-support/timeout.ts";
 export const LAYOUT_WIDTH = 1000;
 export const LAYOUT_HEIGHT = 800;
 
-// The longest a scenario's Electron may run, startup included, before it is killed and its output shown.
+// The longest a scenario's Electron may run by default, startup included, before it is killed and its output shown.
 const RUN_TIMEOUT = 60_000 * TIMEOUT_SCALE;
 // A test's own timeout, longer, so that a hung scenario fails with Electron's output rather than Vitest's bare timeout.
 export const LAYOUT_TEST_TIMEOUT = RUN_TIMEOUT + 20_000 * TIMEOUT_SCALE;
@@ -69,8 +69,8 @@ function electronBinary(): string {
 
 type Exit = { readonly output: string; readonly timedOut: boolean };
 
-// Runs Electron to its end, killing it after RUN_TIMEOUT; resolves once it has closed, its output complete.
-function electronRun(binary: string, args: readonly string[]): Promise<Exit> {
+// Runs Electron to its end, killing it after `timeoutMs`; resolves once it has closed, its output complete.
+function electronRun(binary: string, args: readonly string[], timeoutMs: number): Promise<Exit> {
 	// Electron's warnings about the page's security settings are for apps, not test pages, and would fail every run.
 	const env: NodeJS.ProcessEnv = { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" };
 	delete env.ELECTRON_RUN_AS_NODE;
@@ -89,7 +89,7 @@ function electronRun(binary: string, args: readonly string[]): Promise<Exit> {
 		const timer = setTimeout(() => {
 			timedOut = true;
 			child.kill();
-		}, RUN_TIMEOUT);
+		}, timeoutMs);
 		child.on("error", (err) => {
 			clearTimeout(timer);
 			reject(err);
@@ -101,27 +101,59 @@ function electronRun(binary: string, args: readonly string[]): Promise<Exit> {
 	});
 }
 
+// How a run differs from the default: `input` is handed to the scenario (as JSON, through a file, since a command line is too small for it); the window's content size; the page's zoom, which is how a run gets a device pixel ratio other than 1 (Chromium's forced device scale factor doesn't reach an offscreen page); and how long the run may take.
+export type LayoutRunOptions = {
+	readonly input?: unknown;
+	readonly width?: number;
+	readonly height?: number;
+	readonly zoom?: number;
+	readonly timeoutMs?: number;
+};
+
+// What layout-harness-main.ts reads, from a file named last on its command line.
+export type LayoutRunConfig = {
+	readonly page: string;
+	readonly scenario: string;
+	readonly width: number;
+	readonly height: number;
+	readonly zoom: number;
+	readonly inputPath: string | undefined;
+	readonly resultPath: string;
+};
+
 // Runs `scenario` of `page` in a fresh Electron, and gives what it returned; rejects with the scenario's error, or with Electron's output when it gave nothing.
-export async function layoutRun(page: LayoutPage, scenario: string): Promise<unknown> {
+export async function layoutRun(page: LayoutPage, scenario: string, options: LayoutRunOptions = {}): Promise<unknown> {
 	const binary = electronBinary();
 	const scratch = await mkdtemp(join(tmpdir(), "suonetar-layout-run-"));
 	const resultPath = join(scratch, "result.json");
+	const inputPath = options.input === undefined ? undefined : join(scratch, "input.json");
+	if (inputPath !== undefined) {
+		writeFileSync(inputPath, JSON.stringify(options.input));
+	}
+	const config: LayoutRunConfig = {
+		page: page.html,
+		scenario,
+		width: options.width ?? LAYOUT_WIDTH,
+		height: options.height ?? LAYOUT_HEIGHT,
+		zoom: options.zoom ?? 1,
+		inputPath,
+		resultPath,
+	};
+	const configPath = join(scratch, "config.json");
+	writeFileSync(configPath, JSON.stringify(config));
 	const args = [
 		// Ubuntu's AppArmor refuses Chromium's sandbox to an unpackaged Electron; the page is the test's own.
 		"--no-sandbox",
 		...(process.platform === "linux" ? ["--ozone-platform=headless"] : []),
 		`--user-data-dir=${join(scratch, "profile")}`,
 		MAIN,
-		page.html,
-		scenario,
-		String(LAYOUT_WIDTH),
-		String(LAYOUT_HEIGHT),
-		resultPath,
+		configPath,
 	];
+	const timeoutMs = options.timeoutMs ?? RUN_TIMEOUT;
 	try {
-		const { output, timedOut } = await electronRun(binary, args);
+		const { output, timedOut } = await electronRun(binary, args, timeoutMs);
 		if (timedOut) {
-			throw new Error(`layout scenario ${scenario} timed out after ${RUN_TIMEOUT}ms:\n${output}`);
+			throw new Error(`layout scenario ${scenario} timed out after ${timeoutMs}ms:\n${output}`);
 		}
 		if (!existsSync(resultPath)) {
 			throw new Error(`layout scenario ${scenario} gave no result:\n${output}`);

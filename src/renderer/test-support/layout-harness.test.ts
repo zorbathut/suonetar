@@ -26,6 +26,24 @@ afterAll(async () => {
 describe("layout harness", () => {
 	it.concurrent("gives what a scenario returns", async () => expect(await layoutRun(built(), "quiet")).toBe(1), LAYOUT_TEST_TIMEOUT);
 
+	it.concurrent(
+		"hands the scenario its input, however big",
+		async () => {
+			const input = { text: "x".repeat(1 << 20), list: [1, "two", null] };
+			expect(await layoutRun(built(), "echo", { input })).toEqual(input);
+		},
+		LAYOUT_TEST_TIMEOUT,
+	);
+
+	it.concurrent(
+		"sizes the window, and zooms the page, as asked",
+		async () => {
+			expect(await layoutRun(built(), "window", { width: 700, height: 500 })).toEqual({ width: 700, height: 500, scale: 1 });
+			expect(await layoutRun(built(), "window", { width: 900, height: 600, zoom: 1.5 })).toEqual({ width: 600, height: 400, scale: 1.5 });
+		},
+		LAYOUT_TEST_TIMEOUT,
+	);
+
 	it.concurrent.each(["warns", "errs"])(
 		"fails a run whose page logs a warning or an error (%s)",
 		async (scenario) => {

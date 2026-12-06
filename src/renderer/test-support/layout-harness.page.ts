@@ -4,6 +4,8 @@
 Object.assign(window, {
 	layoutScenarios: {
 		quiet: () => 1,
+		echo: (input: unknown) => input,
+		window: () => ({ width: innerWidth, height: innerHeight, scale: devicePixelRatio }),
 		warns: () => {
 			console.warn("a warning from the page");
 			return 1;
