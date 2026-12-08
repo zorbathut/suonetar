@@ -32,10 +32,20 @@ const EPSILON = 0.01;
 // An unchanged run longer than this many characters also lines up at the top of the visible area, since heights further into it may still be estimates.
 const SYNC_RUN_MIN = 1000;
 
-// The panes beside the edited version: in two, the parent or (showing only the edits) the commit's own version; in three, both. Each text is undefined where the file is absent; the commit's is restacked.
+// The panes beside the edited version: in two, the parent or (showing only the edits) the commit's own version; in three, both. Each text is undefined where the file is absent; the commit's is restacked. The view names each pane in `captions`, since what the panes hold depends on what it shows.
 export type PanesShape =
-	| { readonly kind: "two"; readonly leftIs: "parent" | "commit"; readonly left: string | undefined }
-	| { readonly kind: "three"; readonly parent: string | undefined; readonly commit: string | undefined };
+	| {
+			readonly kind: "two";
+			readonly leftIs: "parent" | "commit";
+			readonly left: string | undefined;
+			readonly captions: { readonly left: string; readonly right: string };
+	  }
+	| {
+			readonly kind: "three";
+			readonly parent: string | undefined;
+			readonly commit: string | undefined;
+			readonly captions: { readonly left: string; readonly middle: string; readonly right: string };
+	  };
 
 export type PanesKind = PanesShape["kind"];
 
@@ -375,17 +385,17 @@ export class Panes {
 		const removed = (k: readonly Chunk[]): readonly Marks[] => [{ chunks: k, side: "a", line: "cm-pane-removedLine", text: "cm-pane-removedText" }];
 		if (shape.kind === "two") {
 			// The right pane is diffed against this pane's text, so its marks follow the right pane's chunks.
-			paneAdd({ view: paneMake(leftDoc, removed(chunks)), doc: "a", marks: removed }, leftDoc, shape.leftIs === "commit" ? "This commit" : "Before this commit");
+			paneAdd({ view: paneMake(leftDoc, removed(chunks)), doc: "a", marks: removed }, leftDoc, shape.captions.left);
 		} else {
 			const middleMarks = (k: readonly Chunk[]): readonly Marks[] => [
 				{ chunks: this.#abChunks, side: "b", line: "cm-pane-addedLine", text: "cm-pane-addedText" },
 				{ chunks: k, side: "a", line: "cm-pane-mineLine", text: "cm-pane-mineText" },
 			];
-			paneAdd({ view: paneMake(leftDoc, removed(this.#abChunks)), doc: "a", marks: undefined }, leftDoc, "Before this commit");
-			paneAdd({ view: paneMake(shape.commit, middleMarks(chunks)), doc: "b", marks: middleMarks }, shape.commit, "This commit");
+			paneAdd({ view: paneMake(leftDoc, removed(this.#abChunks)), doc: "a", marks: undefined }, leftDoc, shape.captions.left);
+			paneAdd({ view: paneMake(shape.commit, middleMarks(chunks)), doc: "b", marks: middleMarks }, shape.commit, shape.captions.middle);
 		}
 		this.#panes = [...others, { view: right, doc: "c", marks: undefined }];
-		const rightCell = cell(undefined, "With your edits", false);
+		const rightCell = cell(undefined, shape.captions.right, false);
 		this.root = el("div", { class: "panes" }, ...cells, rightCell);
 		rightCell.append(right.dom);
 		// Folded from the start, so the panes are never briefly their full length.

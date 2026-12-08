@@ -562,12 +562,37 @@ export class CommitView {
 		const f = s.file;
 		const parent = f.parent === undefined ? undefined : textShow(f.parent);
 		const commit = f.commit === undefined ? undefined : this.#commitText(s);
+		const captions = this.#captions();
+		const middle = "This commit";
 		return {
 			path: f.path,
-			shape: kind === "three" ? { kind, parent, commit } : s.mine ? { kind, leftIs: "commit", left: commit } : { kind, leftIs: "parent", left: parent },
+			shape:
+				kind === "three"
+					? { kind, parent, commit, captions: { left: captions.parent, middle, right: captions.right } }
+					: s.mine
+						? { kind, leftIs: "commit", left: commit, captions: { left: middle, right: captions.right } }
+						: { kind, leftIs: "parent", left: parent, captions: { left: captions.parent, right: captions.right } },
 			revertable: s.writable,
 			indentation: f.indentation,
 		};
+	}
+
+	// What the panes call the file's parent version, and its shown one, in this view.
+	#captions(): { readonly parent: string; readonly right: string } {
+		const source = this.#source;
+		switch (source.kind) {
+			case "commit":
+				return { parent: "Before this commit", right: "With your edits" };
+			// Placeholder copy: pane captions in the draft and working-tree views.
+			case "draft":
+				return { parent: "Before this edit", right: "With this edit" };
+			case "worktree":
+				return source.side === "staged" ? { parent: "Last commit", right: "Staged" } : { parent: "Staged", right: "Working tree" };
+			default: {
+				const never: never = source;
+				throw new Error(`unknown view source ${String(never)}`);
+			}
+		}
 	}
 
 	#layoutNoteUpdate(s: Section): void {

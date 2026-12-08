@@ -83,7 +83,10 @@ function panesSection(
 		throw new Error("the editor is not in a section");
 	}
 	const indentation = { style: undefined, size: undefined, tabWidth: undefined };
-	const shape: PanesShape = kind === "two" ? { kind, leftIs: "parent", left: texts.parent } : { kind, parent: texts.parent, commit: texts.commit };
+	const shape: PanesShape =
+		kind === "two"
+			? { kind, leftIs: "parent", left: texts.parent, captions: { left: "parent", right: "edited" } }
+			: { kind, parent: texts.parent, commit: texts.commit, captions: { left: "parent", middle: "commit", right: "edited" } };
 	const panes = new Panes(right, { path, shape, revertable: true, indentation });
 	slot.replaceChildren(panes.root);
 	return {
