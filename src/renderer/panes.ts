@@ -2,6 +2,7 @@ import { type EditorState, type Extension, type Range, type RangeCursor, RangeSe
 import { Decoration, type DecorationSet, EditorView, GutterMarker, gutter, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
 import type { Indentation } from "../engine/editorconfig.ts";
 import type { Layout, Wire } from "../shared/api.ts";
+import type { CommitViewSource } from "./commit-view.ts";
 import { diffByLine } from "./diff.ts";
 import { el } from "./dom.ts";
 import { editorCreate, editorDiffSet, REVERT_CHUNK_TITLE } from "./editor.ts";
@@ -49,9 +50,20 @@ export type PanesShape =
 
 export type PanesKind = PanesShape["kind"];
 
-// The panes a file shows in under the toolbar's layout, or undefined for inline: only a commit's files have panes, and three only where the commit's own version is known.
-export function panesKindFor(layout: Layout, view: "commit" | "draft" | "worktree", mineUnknown: boolean): PanesKind | undefined {
-	if (view !== "commit" || layout === "inline" || (layout === "three" && mineUnknown)) {
+// Whether the view's files have a middle version to show in three panes. A draft's and a working-tree file's would be the same as one of the other two (the draft's parent, the working tree's shown version), so a third pane would only repeat it.
+export function panesThreeHas(view: CommitViewSource["kind"]): boolean {
+	return view === "commit";
+}
+
+// The panes a file shows in under the toolbar's layout, or undefined for inline: two where the view has no three, and inline in three where the commit's own version is unknown.
+export function panesKindFor(layout: Layout, view: CommitViewSource["kind"], mineUnknown: boolean): PanesKind | undefined {
+	if (layout === "inline") {
+		return undefined;
+	}
+	if (layout === "three" && !panesThreeHas(view)) {
+		return "two";
+	}
+	if (layout === "three" && mineUnknown) {
 		return undefined;
 	}
 	return layout;

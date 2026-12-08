@@ -284,6 +284,8 @@ export class CommitView {
 			const scroller = this.#host.scroller;
 			const offset = section.file.path === anchor.path ? anchor.offset : 0;
 			scroller.scrollTop += section.root.getBoundingClientRect().top - scroller.getBoundingClientRect().top + offset;
+			// Held while the rebuilt sections settle, which in panes moves what is above the line as their spacers are measured.
+			this.#placeHold(this.#placeTake());
 		}
 		const cursor = carry.cursor;
 		const focused = cursor === undefined ? undefined : this.#sections.find((s) => s.file.path === cursor.path);
@@ -650,13 +652,18 @@ export class CommitView {
 			return;
 		}
 		const place = this.#placeTake();
+		const switched = this.#sections.filter((s) => s.editor !== undefined && panesKindFor(layout, this.#source.kind, s.file.mineUnknown) !== this.#panesWanted(s));
 		this.#layout = layout;
 		for (const s of this.#sections) {
-			if (s.editor !== undefined) {
-				s.layoutStale = true;
-				this.#observer.unobserve(s.body);
-				this.#observer.observe(s.body);
-			}
+			this.#layoutNoteUpdate(s);
+		}
+		if (switched.length === 0) {
+			return;
+		}
+		for (const s of switched) {
+			s.layoutStale = true;
+			this.#observer.unobserve(s.body);
+			this.#observer.observe(s.body);
 		}
 		this.#placeHold(place);
 		this.#idleStart();

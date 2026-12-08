@@ -763,6 +763,11 @@ section.record {
 	color: var(--accent-fg);
 }
 
+.segmented label:has(input:disabled) {
+	opacity: 0.5;
+	cursor: default;
+}
+
 /* Two or three panes side by side, the edited version on the right. Equal columns, and a gap rather than borders, so the panes' text is equally wide and unchanged lines wrap alike. */
 .panes {
 	display: grid;

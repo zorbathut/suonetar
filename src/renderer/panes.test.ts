@@ -11,8 +11,9 @@ describe("panesKindFor", () => {
 		expect(panesKindFor("three", "commit", false)).toBe("three");
 		expect(panesKindFor("three", "commit", true)).toBeUndefined();
 		for (const view of ["draft", "worktree"] as const) {
-			expect(panesKindFor("two", view, false)).toBeUndefined();
-			expect(panesKindFor("three", view, false)).toBeUndefined();
+			expect(panesKindFor("inline", view, false)).toBeUndefined();
+			expect(panesKindFor("two", view, false)).toBe("two");
+			expect(panesKindFor("three", view, false)).toBe("two");
 		}
 	});
 });

@@ -9,6 +9,7 @@ import { CommitView, type CommitViewHost } from "./commit-view.ts";
 import { ask, button, el } from "./dom.ts";
 import { type HookSkip, type HookStop, hookSummary, hookViewCreate, progressText } from "./hook-view.ts";
 import { Overview } from "./overview.ts";
+import { panesThreeHas } from "./panes.ts";
 import type { CommitIdentity } from "./reselect.ts";
 import { type Report, ResolveView, type ResolveViewHost } from "./resolve-view.ts";
 import { branchShort, commitStatusFor, type DraftStatus, draftPendingFor, type Ready, stackRender, stackSummary, type Worktree } from "./stack-view.ts";
@@ -157,7 +158,7 @@ async function viewLeave(): Promise<boolean> {
 		hookSkips = [];
 	}
 	docEl.replaceChildren();
-	view = { kind: "none" };
+	viewSet({ kind: "none" });
 	return true;
 }
 
@@ -200,25 +201,66 @@ async function stateRead(): Promise<SessionState> {
 // Read from the settings before the first view is shown.
 let layout: Layout = "inline";
 
+// The choice stays checked where the shown view can't show it; it is greyed out instead, with why on its label, since a disabled input shows no tooltip.
 function layoutRadiosSet(): void {
 	for (const input of layoutEl.querySelectorAll("input")) {
-		input.checked = input.value === layout;
+		const choice = layoutOf(input);
+		input.checked = choice === layout;
+		const unavailable = layoutUnavailableHere(choice);
+		input.disabled = unavailable !== undefined;
+		const label = input.closest("label");
+		if (unavailable === undefined) {
+			label?.removeAttribute("title");
+		} else {
+			label?.setAttribute("title", unavailable);
+		}
 	}
 }
 
-// The toolbar's choice of layout, remembered for windows opened later; a shown commit switches in place.
-for (const input of layoutEl.querySelectorAll("input")) {
+function layoutOf(input: HTMLInputElement): Layout {
 	const choice = LAYOUTS.find((l) => l === input.value);
 	if (choice === undefined) {
 		throw new Error(`index.html offers an unknown layout ${input.value}`);
 	}
+	return choice;
+}
+
+// Why the shown view can't show a layout; the views without files to lay out leave the choice alone for the next that has them.
+function layoutUnavailableHere(choice: Layout): string | undefined {
+	switch (view.kind) {
+		case "commit":
+		case "draft":
+		case "worktree":
+			// Placeholder copy: the toolbar's tooltip on a layout the view can't show.
+			return choice === "three" && !panesThreeHas(view.kind) ? "Shown in two panes here: these changes have no commit version to show between before and after." : undefined;
+		case "none":
+		case "blocked":
+		case "resolve":
+		case "hook":
+			return undefined;
+		default: {
+			const never: never = view;
+			throw new Error(`unknown view ${String(never)}`);
+		}
+	}
+}
+
+// Every change of view goes through here, so the toolbar follows what is shown.
+function viewSet(next: View): void {
+	view = next;
+	layoutRadiosSet();
+}
+
+// The toolbar's choice of layout, remembered for windows opened later; a shown document switches in place.
+for (const input of layoutEl.querySelectorAll("input")) {
+	const choice = layoutOf(input);
 	input.addEventListener("change", () => {
 		if (!input.checked) {
 			return;
 		}
 		layout = choice;
 		window.suonetarShell.layoutSave(choice);
-		if (view.kind === "commit") {
+		if (view.kind === "commit" || view.kind === "draft" || view.kind === "worktree") {
 			view.view.layoutSet(choice);
 		}
 	});
@@ -353,7 +395,7 @@ function bannersUpdate(): void {
 function blockedShow(message: string, details: readonly string[]): void {
 	filesEl.hidden = true;
 	docEl.replaceChildren(el("div", { class: "blocked" }, el("h1", { text: message }), ...details.map((d) => el("p", { text: d }))));
-	view = { kind: "blocked" };
+	viewSet({ kind: "blocked" });
 }
 
 function blockedFor(state: Exclude<SessionState, Ready>): void {
@@ -404,7 +446,7 @@ async function show(decision: Exclude<ViewDecision, { kind: "keep" }>, reveal: s
 	const cv = await CommitView.create(commitHost, { kind: "commit", oid: commit.oid, readOnly: decision.readOnly ? "Read-only until the waiting edit is decided on." : undefined });
 	docEl.replaceChildren(cv.root);
 	docEl.scrollTop = 0;
-	view = { kind: "commit", view: cv, readOnly: decision.readOnly };
+	viewSet({ kind: "commit", view: cv, readOnly: decision.readOnly });
 	bannersUpdate();
 	if (reveal !== undefined) {
 		cv.sectionReveal(reveal);
@@ -428,7 +470,7 @@ async function worktreeShow(side: WorktreeSide): Promise<void> {
 	const cv = CommitView.build(commitHost, { kind: "worktree", side }, loaded);
 	docEl.replaceChildren(cv.root);
 	docEl.scrollTop = 0;
-	view = { kind: "worktree", side, print, view: cv };
+	viewSet({ kind: "worktree", side, print, view: cv });
 	worktreeRebuilt = Date.now();
 	stackRedraw();
 }
@@ -450,7 +492,7 @@ async function worktreeRefresh(): Promise<void> {
 	docEl.replaceChildren(cv.root);
 	docEl.scrollTop = 0;
 	cv.carryRestore(carry);
-	view = { kind: "worktree", side, print, view: cv };
+	viewSet({ kind: "worktree", side, print, view: cv });
 	worktreeRebuilt = Date.now();
 	stackRedraw();
 }
@@ -539,7 +581,7 @@ async function draftShow(status: DraftStatus): Promise<void> {
 	const cv = await CommitView.create(commitHost, { kind: "draft", against });
 	docEl.replaceChildren(cv.root);
 	docEl.scrollTop = 0;
-	view = { kind: "draft", against, view: cv };
+	viewSet({ kind: "draft", against, view: cv });
 	const actions = el("span", { class: "banner-actions" });
 	if (status.kind === "rebased") {
 		actions.append(button("Confirm", () => draftAct("Confirming", () => api.draftConfirm(against)), "primary"));
@@ -598,7 +640,7 @@ async function resolveShow(conflict: Report): Promise<void> {
 	filesEl.hidden = true;
 	docEl.replaceChildren(rv.root);
 	docEl.scrollTop = 0;
-	view = { kind: "resolve", view: rv };
+	viewSet({ kind: "resolve", view: rv });
 	stackRedraw();
 	bannersUpdate();
 }
@@ -745,7 +787,7 @@ async function hookShow(stop: HookStop): Promise<void> {
 	filesEl.hidden = true;
 	docEl.replaceChildren(hookViewCreate(hookHost, stop, hookSkips));
 	docEl.scrollTop = 0;
-	view = { kind: "hook", stop };
+	viewSet({ kind: "hook", stop });
 	statusSet(message, "error");
 }
 
