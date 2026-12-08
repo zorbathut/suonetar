@@ -449,6 +449,13 @@ export class Panes {
 		});
 	}
 
+	// Whether a pane has focus and a selection in it.
+	selecting(): boolean {
+		const active = document.activeElement;
+		const view = this.#panes.find((p) => active !== null && p.view.dom.contains(active))?.view;
+		return view !== undefined && !view.state.selection.main.empty;
+	}
+
 	// The focused pane's cursor, as the position beside it in the right pane; undefined when no pane has focus.
 	head(): number | undefined {
 		const active = document.activeElement;

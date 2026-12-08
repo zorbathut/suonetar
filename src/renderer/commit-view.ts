@@ -268,8 +268,10 @@ export class CommitView {
 				? undefined
 				: { path: section.file.path, index: current, offset: this.#host.scroller.getBoundingClientRect().top - section.root.getBoundingClientRect().top };
 		const active = document.activeElement;
-		const focused = this.#sections.find((s) => s.editor !== undefined && active !== null && s.editor.dom.contains(active));
-		const cursor = focused?.editor === undefined ? undefined : { path: focused.file.path, head: focused.editor.state.selection.main.head };
+		// In panes, whichever pane has focus, as the position beside it in the edited version.
+		const focused = this.#sections.find((s) => s.editor !== undefined && active !== null && s.slot?.contains(active) === true);
+		const head = focused === undefined ? undefined : (focused.panes?.head() ?? focused.editor?.state.selection.main.head);
+		const cursor = focused === undefined || head === undefined ? undefined : { path: focused.file.path, head };
 		return { anchor, cursor };
 	}
 
@@ -295,10 +297,15 @@ export class CommitView {
 		}
 	}
 
-	// Whether the reader is in the middle of something a rebuild would undo: pressing the mouse, or holding a selection in the focused editor.
+	// Whether the reader is in the middle of something a rebuild would undo: pressing the mouse, or holding a selection in the focused editor or pane.
 	holding(): boolean {
 		const active = document.activeElement;
-		return this.#pointerDown || this.#sections.some((s) => s.editor !== undefined && active !== null && s.editor.dom.contains(active) && !s.editor.state.selection.main.empty);
+		return (
+			this.#pointerDown ||
+			this.#sections.some((s) =>
+				s.panes !== undefined ? s.panes.selecting() : s.editor !== undefined && active !== null && s.editor.dom.contains(active) && !s.editor.state.selection.main.empty,
+			)
+		);
 	}
 
 	sectionReveal(path: string): void {
